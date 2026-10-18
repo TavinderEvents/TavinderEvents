@@ -79,10 +79,12 @@ async function sendEmails() {
 
   console.log("India Date (dd-mm):", `${todayDay}-${todayMonth}`);
 
-  const rannum_am = Math.floor(Math.random() * 20) + 1;
-  const rannum_bm = Math.floor(Math.random() * 20) + 1;
-  const rannum_bcard = Math.floor(Math.random() * 44) + 1;
-  const rannum_acard = Math.floor(Math.random() * 13) + 1;
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const subjectDate = `${todayDay}-${monthNames[indiaTime.getMonth()]}-${indiaTime.getFullYear()}`;
+
+  // Pick a random message for each email, without repeating one until all have been used
+  const pickBirthdayMessage = makeRandomPicker(birthdayMessages);
+  const pickAnniversaryMessage = makeRandomPicker(anniversaryMessages);
 
   try {
     const snapshot = await db.collection("Event").get();
@@ -121,8 +123,8 @@ async function sendEmails() {
               Math.floor(Math.random() * birthdayImages.length)
               ];
             occasionVar = "Birthdays";
-            message = birthdayMessages[rannum_bm - 1];
-            subject = `Happy Birthday - ${toName}`;
+            message = pickBirthdayMessage();
+            subject = `Happy Birthday - ${toName} - ${subjectDate}`;
             break;
           case "Anniversary":
             imageLink =
@@ -130,14 +132,14 @@ async function sendEmails() {
               Math.floor(Math.random() * anniversaryImages.length)
               ];
             occasionVar = "Anniversaries";
-            message = anniversaryMessages[rannum_am - 1];
-            subject = `Happy Anniversary - ${toName}`;
+            message = pickAnniversaryMessage();
+            subject = `Happy Anniversary - ${toName} - ${subjectDate}`;
             break;
           case "Reminder":
             imageLink = reminderImage;
             occasionVar = "Reminders";
             message = reminderMessage;
-            subject = `Reminder - ${reminderMessage}`;
+            subject = `Reminder - ${reminderMessage} - ${subjectDate}`;
             break;
           default:
             continue;
@@ -167,7 +169,7 @@ async function sendEmails() {
           imageLink = reminderImage;
           occasionVar = "Reminders";
           message = reminderMessage;
-          subject = `Upcoming Reminder - ${reminderMessage}`;
+          subject = `Upcoming Reminder - ${reminderMessage} - ${subjectDate}`;
 
           console.log("Sending 2-day advance reminder email.");
           await sendEmail(
@@ -189,6 +191,15 @@ async function sendEmails() {
 
 
 
+
+function makeRandomPicker(items) {
+  let pool = [];
+  return function () {
+    if (pool.length === 0) pool = [...items];
+    const index = Math.floor(Math.random() * pool.length);
+    return pool.splice(index, 1)[0];
+  };
+}
 
 async function sendEmail(
   toEmail,
