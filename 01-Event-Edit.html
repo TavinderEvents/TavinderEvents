@@ -258,10 +258,56 @@ padding: 6px 6px 6px 38%;
     }
 }
 
+    /* Full-screen "Saving record..." overlay */
+    #savingOverlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: rgba(0, 0, 0, 0.45);
+        align-items: center;
+        justify-content: center;
+        cursor: wait;
+    }
+
+    #savingOverlay.show {
+        display: flex;
+    }
+
+    #savingOverlay .saving-box {
+        background: white;
+        color: maroon;
+        padding: 20px 30px;
+        border-radius: 8px;
+        font-size: 18px;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    #savingOverlay .hourglass {
+        display: block;
+        font-size: 40px;
+        margin-bottom: 8px;
+        animation: hourglass-spin 1.2s linear infinite;
+    }
+
+    @keyframes hourglass-spin {
+        0% { transform: rotate(0deg); }
+        50% { transform: rotate(180deg); }
+        100% { transform: rotate(180deg); }
+    }
+
 </style>
 </head>
 
 <body>
+    <div id="savingOverlay" role="alert" aria-live="assertive">
+        <div class="saving-box">
+            <span class="hourglass">&#8987;</span>
+            Saving record...
+        </div>
+    </div>
+
     <div class="container">
         <h1>Event Management</h1>
         <div id="messageArea"></div>
@@ -438,7 +484,7 @@ padding: 6px 6px 6px 38%;
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
-        import { getFirestore, collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
+        import { getFirestore, collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, where, orderBy, limit, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyDAHhKZEFIm4Z1HyTRGCaqJ1NGC7KelQ38",
@@ -476,13 +522,18 @@ return Number(last) + 1;
         }
 
         // Function to get all events
+        let eventLoadId = 0; // Only the latest getEvent() call may fill the table
+
         async function getEvent() {
+            const loadId = ++eventLoadId;
             const eventList = document.getElementById("eventList");
-            eventList.innerHTML = "";
+            eventList.innerHTML = "<tr><td colspan='14'>Loading Events...</td></tr>";
 
             const eventCollection = collection(db, "Event");
             try {
                 const snapshot = await getDocs(eventCollection);
+                if (loadId !== eventLoadId) return; // a newer load has started
+                eventList.innerHTML = "";
                 if (snapshot.empty) {
                     eventList.innerHTML = "<tr><td colspan='13'>No Events found.</td></tr>";
                 } else {
@@ -512,7 +563,7 @@ return Number(last) + 1;
                                     <td>${eventData.Reminder_Message}</td>
                                     <td>${eventData.Date}</td>
                                     <td>
-                                        <button onclick="editEvent('${doc.id}', '${encodeURIComponent(JSON.stringify(eventData))}')">Edit</button>
+                                        <button onclick="editEvent('${doc.id}', '${encodeURIComponent(JSON.stringify(eventData)).replace(/'/g, "%27")}')">Edit</button>
                                         <button onclick="deleteEvent('${doc.id}')">Delete</button>
                                     </td>
                                 `;
@@ -521,6 +572,7 @@ return Number(last) + 1;
                 }
             } catch (error) {
                 console.error("Error getting events:", error);
+                if (loadId !== eventLoadId) return;
                 eventList.innerHTML = "<tr><td colspan='13'>Error loading Events.</td></tr>";
             }
         }
@@ -654,9 +706,48 @@ return Number(last) + 1;
             document.getElementById("remindermessageField").style.display = "block";
         }
 
+        let isSaving = false; // Blocks repeat taps on Save while a save is in progress
+
+        function setSaving(flag) {
+            isSaving = flag;
+            document.getElementById("savingOverlay").classList.toggle("show", flag);
+            document.querySelector("#editForm button[type='submit']").disabled = flag;
+        }
+
+        // Creates the event under a reserved serial number. The serial number is
+        // reserved by a document with ID "SNo-<n>" inside a transaction, so two saves
+        // (double taps or two devices) can never get the same serial number.
+        async function addEventWithUniqueSNo(eventData) {
+            let sno = Math.max(Number(eventData.SNo) || 0, await getNextSNo());
+
+            for (let attempt = 0; attempt < 20; attempt++, sno++) {
+                if (await checkDuplicateSNo(sno)) continue;
+
+                const eventRef = doc(db, "Event", "SNo-" + sno);
+                const created = await runTransaction(db, async (transaction) => {
+                    const existing = await transaction.get(eventRef);
+                    if (existing.exists()) return false;
+                    transaction.set(eventRef, { ...eventData, SNo: sno });
+                    return true;
+                });
+                if (created) return sno;
+            }
+            throw new Error("Could not find a free Serial Number.");
+        }
+
         document.getElementById('editForm').addEventListener('submit', async function (event) {
             event.preventDefault();
+            if (isSaving) return;
 
+            setSaving(true);
+            try {
+                await saveEvent();
+            } finally {
+                setSaving(false);
+            }
+        });
+
+        async function saveEvent() {
             const sno1 = parseInt(document.getElementById("SNo").value);
             const From_Name1 = document.getElementById("From_Name").value;
             const From_Email1 = document.getElementById("From_Email").value;
@@ -695,8 +786,8 @@ return Number(last) + 1;
                     });
 
                     showMessage("Event updated successfully!");
-                    getEvent();
-                    resetForm();
+                    await getEvent();
+                    await resetForm();
                 } catch (error) {
                     console.error("Error updating event:", error);
                     showMessage("Error updating Event.", "red");
@@ -704,13 +795,7 @@ return Number(last) + 1;
             } else {
                 // Add New Event
                 try {
-                    const isDuplicate = await checkDuplicateSNo(sno1);
-                    if (isDuplicate) {
-                        showMessage("Error: Event with Serial Number " + sno1 + " already exists.", "red");
-                        return;
-                    }
-
-                    await addDoc(collection(db, "Event"), {
+                    const savedSNo = await addEventWithUniqueSNo({
                         SNo: sno1,
                         Occasion: OccasionType,
                         From_Name: From_Name1,
@@ -726,15 +811,15 @@ return Number(last) + 1;
                         Date: date
                     });
 
-                    showMessage("Event added successfully!");
-                    getEvent();
-                    resetForm();
+                    showMessage("Event added successfully with Serial Number " + savedSNo + "!");
+                    await getEvent();
+                    await resetForm();
                 } catch (error) {
                     console.error("Error adding event:", error);
                     showMessage("Error saving Event.", "red");
                 }
             }
-        });
+        }
 
         // Show success/error messages
         function showMessage(message, color = "green") {
@@ -810,19 +895,12 @@ return Number(last) + 1;
             }
         };
 
-        // Initialize by fetching events
-getEvent();
-setNextSNo();
-document.getElementById('Date').value = getTodayLocalDate();
-
-window.addEventListener("DOMContentLoaded", async () => {
-    document.getElementById("Date").value = getTodayLocalDate();
-
-    await getEvent();
-    await setNextSNo();
-
-    document.getElementById("Occasion").focus();
-});
+        // Initialize once: module scripts run after the page is parsed, so no
+        // DOMContentLoaded handler is needed (a second load duplicated every row).
+        document.getElementById("Date").value = getTodayLocalDate();
+        getEvent();
+        setNextSNo();
+        document.getElementById("Occasion").focus();
     </script>
 </body>
 
