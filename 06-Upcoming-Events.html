@@ -35,6 +35,47 @@
             font-weight: bold;
         }
 
+        .manage-link {
+            float: right;
+            color: white;
+            font-size: 14px;
+            font-weight: normal;
+        }
+
+        /* TO-DO LIST */
+        .todo-list {
+            list-style: none;
+            margin: 10px 0 0;
+            padding: 0;
+            background: white;
+            border-radius: 6px;
+        }
+
+        .todo-list li {
+            padding: 10px;
+            border-bottom: 1px solid #ddd;
+            font-size: 14px;
+            overflow-wrap: anywhere;
+        }
+
+        .todo-list li:last-child {
+            border-bottom: none;
+        }
+
+        .todo-list li::before {
+            content: "\2610";
+            margin-right: 8px;
+        }
+
+        .todo-list li.empty {
+            color: #777;
+            font-style: italic;
+        }
+
+        .todo-list li.empty::before {
+            content: none;
+        }
+
         /* TABLE WRAPPER */
         .table-container {
             width: 100%;
@@ -141,6 +182,14 @@
 <div class="container">
 
     <h1>Upcoming Events</h1>
+
+    <!-- TO-DO LIST (no date) -->
+    <div class="section-title">
+        To-Do List
+        <a href="07-ToDo.html" class="manage-link">Manage</a>
+    </div>
+
+    <ul class="todo-list" id="todoList"></ul>
 
     <!-- NEXT 7 DAYS -->
     <div class="section-title">
@@ -356,6 +405,41 @@ async function loadUpcomingEvents() {
     }
 }
 
+async function loadTodos() {
+
+    const list = document.getElementById("todoList");
+
+    try {
+
+        const snapshot = await getDocs(collection(db, "ToDo"));
+
+        const pending = snapshot.docs
+            .map(doc => doc.data())
+            .filter(todo => !todo.Done)
+            .sort((a, b) => (a.Created?.seconds || 0) - (b.Created?.seconds || 0));
+
+        list.innerHTML = "";
+
+        if (pending.length === 0) {
+            list.innerHTML = `<li class="empty">Nothing pending.</li>`;
+            return;
+        }
+
+        pending.forEach(todo => {
+            const item = document.createElement("li");
+            item.textContent = todo.Task || "";
+            list.appendChild(item);
+        });
+
+    } catch (error) {
+
+        console.error("Error loading to-do list:", error);
+        list.innerHTML = `<li class="empty">Error loading to-do list.</li>`;
+
+    }
+}
+
+loadTodos();
 loadUpcomingEvents();
 
 </script>
