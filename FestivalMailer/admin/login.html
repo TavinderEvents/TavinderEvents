@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Festival Mailer | Login | TavinderEvents</title>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=Lato:wght@300;400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <style>
+    .poster { max-width: 480px; }
+    .error { color: #b32020; font-size: 13px; margin-top: 12px; min-height: 18px; }
+  </style>
+</head>
+
+<body>
+  <div class="poster">
+    <div class="header">
+      <div class="hero">
+        <div class="hero-title">Festival <span>Mailer</span></div>
+        <div class="hero-sub">TavinderEvents — Admin Login</div>
+      </div>
+    </div>
+
+    <div class="wrapper">
+      <form id="loginForm">
+        <div class="form-row">
+          <label for="adminKey">Admin Key</label>
+          <input type="password" id="adminKey" placeholder="The ADMIN_KEY set on the Worker" required autocomplete="current-password">
+        </div>
+        <button type="submit" class="btn-action" id="loginBtn">Login</button>
+        <p class="error" id="error-message"></p>
+      </form>
+    </div>
+
+    <div class="footer">
+      <div class="footer-content">
+        <div class="footer-left">© 2026 TavinderEvents</div>
+        <div class="footer-right">Festival Greetings</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script>
+    const { callWorker, setAdminKey } = window.FestivalMailer;
+
+    document.getElementById("loginForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const key = document.getElementById("adminKey").value.trim();
+      const error = document.getElementById("error-message");
+      const btn = document.getElementById("loginBtn");
+      btn.disabled = true;
+      error.textContent = "Checking...";
+      try {
+        // The Worker is the only thing that knows the real key.
+        await callWorker({ action: "ping" }, key);
+        setAdminKey(key);
+        window.location.href = "./festival-mailer.html";
+      } catch (err) {
+        error.textContent = err.unauthorized
+          ? "Wrong admin key."
+          : "Could not reach the mail Worker: " + (err.message || err) + ". Check WORKER_URL in config.js.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+
+</html>

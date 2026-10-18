@@ -1,0 +1,43 @@
+name = "tavinderevents-festival-mailer"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+# Runs once a day at 03:30 UTC = 09:00 IST (India has no daylight saving).
+# Each run sends every ACTIVE festival in the "festivals" collection whose
+# date is today (India date) and that hasn't already gone out today.
+[triggers]
+crons = ["30 3 * * *"]
+
+# Secrets — set each with `npx wrangler secret put <NAME>`, never commit them:
+#   RESEND_API_KEY            API key from the Resend dashboard
+#   FIREBASE_SERVICE_ACCOUNT  the FULL JSON of a service account key for the
+#                             tavinderevents Firebase project (paste the whole
+#                             file contents as one value)
+#   ADMIN_KEY                 a long random string; the admin page asks for it
+#                             at login and sends it on every request
+#   UNSUBSCRIBE_SECRET        another long random string; signs the
+#                             unsubscribe links so nobody can unsubscribe
+#                             someone else by guessing a URL
+
+[vars]
+FIREBASE_PROJECT_ID = "tavinderevents"
+
+# Must be an address on a domain verified in Resend (DNS records added in
+# Cloudflare) — see "Resend: verify the sending domain" in ../README.md.
+# Sending fails until tavinderarora.com shows "Verified" in Resend.
+FROM_ADDRESS = "Tavinder Arora <greetings@tavinderarora.com>"
+
+# Optional Reply-To so replies reach a real inbox. Leave "" for none.
+REPLY_TO = ""
+
+# Public URL of this Worker, used to build unsubscribe links in the emails.
+# Fill in after the first `npx wrangler deploy` prints it, then deploy again.
+WORKER_URL = "https://tavinderevents-festival-mailer.YOUR-SUBDOMAIN.workers.dev"
+
+# Which Event records count as recipients, by their Occasion field.
+# Comma-separated, e.g. "Birthday,Anniversary". Leave "" to include every
+# Event record that has a valid To_Email (duplicates are always merged).
+RECIPIENT_OCCASIONS = "Birthday,Anniversary"
+
+# Name used for {{name}} when an Event record has no To_Gname.
+DEFAULT_GREETING_NAME = "Friend"
