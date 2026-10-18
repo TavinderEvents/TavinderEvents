@@ -1,13 +1,12 @@
 # Festival Mailer (TavinderEvents)
 
-Sends festival greetings (Christmas, Eid, Diwali, Gurpurab, New Year…) to
-everyone in the TavinderEvents **`Event`** table, using **Resend** to send and
-a **Cloudflare Worker** to run it on schedule.
+Sends festival greetings (Dussehra, Diwali, Eid, Christmas, Janmashtami,
+Gurpurab, New Year…) to a recipient list **uploaded from an Excel sheet**,
+using **Resend** to send and a **Cloudflare Worker** to run it on schedule.
 
 It is completely separate from the existing daily birthday/anniversary mailer
 (`sendEmails.js`, EmailJS, GitHub Actions). It doesn't change any existing
-file. In the existing data it only **reads** the `Event` collection
-(`To_Email`, `To_Gname`, `Occasion`).
+file, and it never reads or changes the `Event` collection.
 
 ```
 FestivalMailer/
@@ -25,21 +24,28 @@ FestivalMailer/
 
 ## How it works
 
-1. You create **email templates** on the admin page. They are stored in the
+1. You **upload your recipient list** (Excel `.xlsx`/`.xls` or `.csv`) on the
+   Recipients tab. The first sheet needs a heading row with a **Name** column
+   (or GName / Greet Name) and an **Email** column. The list is saved in the
+   Firestore collection `festival_recipients`; each new upload **replaces** it.
+2. You create **email templates** on the admin page. They are stored in the
    Firestore collection `festival_templates`.
-2. You add **festivals** (name, date, template, active on/off) to the
+3. You add **festivals** (name, date, template, active on/off) to the
    collection `festivals`.
-3. Every day at **9:00 AM IST**, the Worker checks `festivals`. For each
-   **active** festival dated today, it emails every unique address in `Event`.
-   - Each person gets their own email, addressed by their `To_Gname`
-     (`{{name}}`).
+4. Every day at **9:00 AM IST**, the Worker checks `festivals`. For each
+   **active** festival dated today, it emails everyone on the recipient list.
+   - Each person gets their own email, addressed by their name from the
+     sheet (`{{name}}`).
    - Festivals with a fixed date (Christmas) can be set to **repeat every
      year**. Festivals whose date moves (Eid, Diwali, Gurpurab) need a new
      date each year.
-4. Each festival is sent **at most once per day**, even if the job runs twice.
+5. You can also send any template **right away to the people you tick**, with
+   **Send This Template Now** on the Email Templates tab. Only people on the
+   recipient list can be sent to.
+6. Each festival is sent **at most once per day**, even if the job runs twice.
    Every send is recorded in `festival_mail_log`, which you can see on the
    History tab.
-5. Each email has an **Unsubscribe** link. People who use it are stored in
+7. Each email has an **Unsubscribe** link. People who use it are stored in
    `festival_unsubscribes` and skipped from then on. You can also exclude
    someone yourself on the Recipients tab.
 
@@ -47,7 +53,7 @@ FestivalMailer/
 
 | Placeholder | Replaced with |
 |---|---|
-| `{{name}}` | `To_Gname` from the Event table (or "Friend" if blank) |
+| `{{name}}` | the person's name from the Excel sheet (or "Friend" if blank) |
 | `{{festival}}` | the festival's name, e.g. "Eid al-Fitr" |
 | `{{year}}` | the current year |
 | `{{email}}` | the recipient's email |
@@ -151,12 +157,17 @@ Open `admin/login.html` in a browser. Double-clicking the file works, or you
 can host the `admin` folder anywhere your other pages live. Log in with your
 `ADMIN_KEY`, then:
 
-1. **Festivals → Add Starter Templates & Festivals** (optional). This adds 7
-   ready-made templates and 8 festivals, all **switched off**.
-2. Check each festival's date. Eid dates depend on the moon sighting.
-3. On the **Email Templates** tab, open a template and use **Send Test to
+1. **Recipients → Upload Recipient List (Excel)**, then **Save as Recipient
+   List**.
+2. **Festivals → Add Missing Starter Templates & Festivals** (optional). This
+   adds 9 ready-made templates (Dussehra, Diwali, Eid, Christmas, Janmashtami,
+   Gurpurab, New Year, Lohri, Holi) and 10 festivals, all **switched off**.
+   Only ones you don't already have (by name) are added, so it is safe to
+   click again later.
+3. Check each festival's date. Eid dates depend on the moon sighting.
+4. On the **Email Templates** tab, open a template and use **Send Test to
    Me**.
-4. Click **Switch On** for each festival you want sent automatically.
+5. Click **Switch On** for each festival you want sent automatically.
 
 ## Settings (`worker/wrangler.toml`)
 
@@ -165,7 +176,6 @@ can host the `admin` folder anywhere your other pages live. Log in with your
 | `crons` | When the daily check runs. `30 3 * * *` = 03:30 UTC = 9:00 AM IST |
 | `FROM_ADDRESS` | Sender name and address (must be on a Resend-verified domain) |
 | `REPLY_TO` | Optional address that replies go to |
-| `RECIPIENT_OCCASIONS` | Which `Event` records count as recipients. Default `Birthday,Anniversary` (skips personal `Reminder` records). Set it to `""` to include every record |
 | `DEFAULT_GREETING_NAME` | Used for `{{name}}` when `To_Gname` is blank |
 
 After changing settings, run `npx wrangler deploy` again.
@@ -185,6 +195,7 @@ After changing settings, run `npx wrangler deploy` again.
 - **Security:** sending (test, Send Now, Run Today's Check) needs the admin
   key, which only the Worker knows. Templates and festivals are edited
   directly in Firestore, the same way the other TavinderEvents pages edit
-  `Event`, so they are protected only by your Firestore security rules.
+  `Event`, so they are protected only by your Firestore security rules. The
+  recipient list is saved the same way.
 - **Tests:** `node --test` in `worker/` runs the offline tests. They use a
   fake Firestore and a fake Resend, so no email is sent.

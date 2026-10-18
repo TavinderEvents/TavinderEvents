@@ -17,6 +17,7 @@
   };
 
   const COLLECTIONS = {
+    recipients: "festival_recipients",
     festivals: "festivals",
     templates: "festival_templates",
     unsubscribes: "festival_unsubscribes",

@@ -21,7 +21,6 @@ const ENV = {
   FROM_ADDRESS: "Tavinder <greetings@example.com>",
   REPLY_TO: "",
   WORKER_URL: "https://mailer.example.workers.dev/",
-  RECIPIENT_OCCASIONS: "Birthday,Anniversary",
   DEFAULT_GREETING_NAME: "Friend"
 };
 
@@ -107,14 +106,13 @@ beforeEach(() => {
   putDoc("festivals", "diwali", { name: "Diwali", date: "2026-12-25", recurring_yearly: false, template_id: "tplXmas", active: false });
   putDoc("festivals", "eid", { name: "Eid", date: "2027-03-10", recurring_yearly: false, template_id: "tplXmas", active: true });
 
-  // 240 people, each with a Birthday and an Anniversary record (duplicates),
-  // plus Reminder records that must be ignored and junk emails.
+  // 240 people from the uploaded Excel list; person 7 has no name. The Event
+  // table must be ignored entirely.
   for (let i = 1; i <= 240; i++) {
-    putDoc("Event", `b${i}`, { To_Email: `person${i}@example.com`, To_Gname: i === 7 ? "" : `Person ${i}`, Occasion: "Birthday" });
-    putDoc("Event", `a${i}`, { To_Email: `Person${i}@Example.com`, To_Gname: `Person ${i}`, Occasion: "Anniversary" });
+    putDoc("festival_recipients", `person${i}@example.com`, { email: `person${i}@example.com`, name: i === 7 ? "" : `Person ${i}` });
   }
-  putDoc("Event", "r1", { To_Email: "reminder-only@example.com", To_Gname: "Me", Occasion: "Reminder" });
-  putDoc("Event", "bad", { To_Email: "not-an-email", To_Gname: "Bad", Occasion: "Birthday" });
+  putDoc("festival_recipients", "not-an-email", { email: "not-an-email", name: "Bad" });
+  putDoc("Event", "e1", { To_Email: "event-only@example.com", To_Gname: "Event Person", Occasion: "Birthday" });
   putDoc("festival_unsubscribes", "person3@example.com", { email: "person3@example.com" });
 });
 
@@ -128,16 +126,19 @@ test("festival due-date matching", () => {
   assert.equal(isFestivalDueOn({ date: "bad" }, "2026-12-25"), false);
 });
 
-test("recipients are de-duplicated, filtered by occasion, and skip unsubscribes", () => {
-  const events = Object.keys(store.Event).map((id) => ({ id, data: decoded("Event", id) }));
-  const { recipients, excluded } = buildRecipients(events, ["PERSON3@example.com"], ENV);
-  assert.equal(recipients.length, 239);
+test("recipients are de-duplicated, validated, and skip unsubscribes", () => {
+  const docs = [
+    { data: { email: "a@example.com", name: "" } },
+    { data: { email: "A@Example.com", name: "Anu" } },
+    { data: { email: "b@example.com", name: "Bobby" } },
+    { data: { email: "junk", name: "Junk" } },
+    { data: { email: "c@example.com", name: "" } }
+  ];
+  const { recipients, excluded } = buildRecipients(docs, ["B@example.com"], ENV);
+  assert.equal(recipients.length, 2);
   assert.equal(excluded, 1);
-  assert.ok(!recipients.some((r) => r.email.includes("reminder-only")), "Reminder records excluded");
-  assert.equal(recipients.find((r) => r.email.toLowerCase() === "person7@example.com").name, "Person 7", "name filled from the other record");
-
-  const all = buildRecipients(events, [], { ...ENV, RECIPIENT_OCCASIONS: "" }).recipients;
-  assert.equal(all.length, 241, "empty RECIPIENT_OCCASIONS includes every occasion");
+  assert.equal(recipients.find((r) => r.email === "a@example.com").name, "Anu", "name filled from the duplicate row");
+  assert.equal(recipients.find((r) => r.email === "c@example.com").name, "Friend", "default greeting name");
 });
 
 test("emails escape names in HTML and append an unsubscribe footer when missing", () => {
@@ -226,6 +227,8 @@ test("admin API rejects a wrong key and answers ping", async () => {
 test("admin API: recipients, test send, and manual festival send", async () => {
   const r = await (await post({ action: "recipients" })).json();
   assert.equal(r.recipients.length, 239);
+  assert.ok(!r.recipients.some((x) => x.email === "event-only@example.com"), "Event table is not a recipient source");
+  assert.equal(r.recipients.find((x) => x.email === "person7@example.com").name, "Friend");
 
   const t = await post({ action: "send_test", to: "me@example.com", templateId: "tplXmas" });
   assert.equal(t.status, 200);
@@ -237,6 +240,25 @@ test("admin API: recipients, test send, and manual festival send", async () => {
   assert.equal(manual.sent, 239, "Send Now works even for an inactive festival");
   const blocked = await (await post({ action: "send_festival", festivalId: "diwali" })).json();
   assert.equal(blocked.skipped, "already sent today");
+});
+
+test("admin API: send a template to selected people only", async () => {
+  const res = await post({
+    action: "send_template", templateId: "tplXmas", festivalName: "Diwali",
+    emails: ["person1@example.com", "PERSON2@example.com", "person3@example.com", "stranger@evil.com"]
+  });
+  assert.equal(res.status, 200);
+  const r = await res.json();
+  assert.equal(r.sent, 2, "unsubscribed person3 and an address not on the list are skipped");
+  assert.equal(r.skipped_not_on_list, 2);
+  const batch = resendCalls.find((c) => c.path === "/emails/batch").body;
+  assert.deepEqual(batch.map((m) => m.to[0]).sort(), ["person1@example.com", "person2@example.com"]);
+  assert.match(batch[0].html, /happy Diwali/);
+  const log = Object.keys(store.festival_mail_log).map((id) => decoded("festival_mail_log", id));
+  assert.equal(log[0].trigger, "manual (selected)");
+
+  assert.equal((await post({ action: "send_template", templateId: "tplXmas", emails: [] })).status, 400);
+  assert.equal((await post({ action: "send_template", templateId: "nope", emails: ["person1@example.com"] })).status, 404);
 });
 
 test("unsubscribe link: GET asks to confirm, POST records it, bad token rejected", async () => {

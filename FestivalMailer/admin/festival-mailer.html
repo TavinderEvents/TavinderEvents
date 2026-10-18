@@ -19,6 +19,8 @@
     if (!window.FestivalMailer.getAdminKey()) window.location.replace("./login.html");
   </script>
   <script src="./starter-content.js"></script>
+  <!-- SheetJS: reads the uploaded Excel recipient sheet in the browser -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 
 <body>
@@ -27,7 +29,7 @@
     <div class="header">
       <div class="hero">
         <div class="hero-title">Festival <span>Mailer</span></div>
-        <div class="hero-sub">Festival greetings to everyone in TavinderEvents — Christmas, Eid, Diwali &amp; more</div>
+        <div class="hero-sub">Festival greetings to your Excel recipient list — Dussehra, Diwali, Eid, Christmas, Janmashtami &amp; more</div>
       </div>
     </div>
 
@@ -50,12 +52,12 @@
 
       <!-- ═══════════ FESTIVALS ═══════════ -->
       <section data-panel="festivals">
-        <div class="card" id="starterCard" hidden>
-          <div class="card-title">Get started</div>
-          <p class="muted" style="margin-bottom: 10px;">Add ready-made templates (Christmas, New Year, Eid, Diwali,
-            Gurpurab, Lohri, Holi) and their festivals. Festivals are added <b>switched off</b> — check each date,
-            then switch it on.</p>
-          <button type="button" class="btn-control" id="starterBtn">Add Starter Templates &amp; Festivals</button>
+        <div class="card" id="starterCard">
+          <div class="card-title">Ready-made templates</div>
+          <p class="muted" style="margin-bottom: 10px;">Adds ready-made templates (Dussehra, Diwali, Eid, Christmas,
+            Janmashtami, Gurpurab, New Year, Lohri, Holi) and their festivals — only the ones you don't already have,
+            matched by name. Festivals are added <b>switched off</b> — check each date, then switch it on.</p>
+          <button type="button" class="btn-control" id="starterBtn">Add Missing Starter Templates &amp; Festivals</button>
           <p class="muted status-line" id="starterStatus"></p>
         </div>
 
@@ -145,7 +147,7 @@
               <div class="form-row">
                 <label>Message</label>
                 <p class="muted" style="margin-bottom: 8px;">Placeholders, in the subject or message:
-                  <code>{{name}}</code> greet name from the Event table · <code>{{festival}}</code> festival name ·
+                  <code>{{name}}</code> name from the Excel recipient list · <code>{{festival}}</code> festival name ·
                   <code>{{year}}</code> · <code>{{unsubscribe_url}}</code> (an unsubscribe line is added automatically
                   if you leave it out).</p>
                 <div class="rte-toolbar">
@@ -155,7 +157,31 @@
                   <button type="button" data-cmd="italic"><i>I</i></button>
                   <button type="button" data-cmd="underline"><u>U</u></button>
                   <span class="rte-sep"></span>
+                  <!-- Email-safe fonts only: web fonts don't load in most email apps -->
+                  <select class="rte-select" id="fontSelect" title="Font type">
+                    <option value="">Font</option>
+                    <option value="Arial, Helvetica, sans-serif">Arial</option>
+                    <option value="Verdana, Geneva, sans-serif">Verdana</option>
+                    <option value="Tahoma, Geneva, sans-serif">Tahoma</option>
+                    <option value="'Trebuchet MS', Helvetica, sans-serif">Trebuchet MS</option>
+                    <option value="Georgia, serif">Georgia</option>
+                    <option value="'Times New Roman', Times, serif">Times New Roman</option>
+                    <option value="'Courier New', Courier, monospace">Courier New</option>
+                  </select>
+                  <select class="rte-select" id="sizeSelect" title="Font size">
+                    <option value="">Size</option>
+                    <option value="12px">12</option>
+                    <option value="14px">14</option>
+                    <option value="16px">16</option>
+                    <option value="18px">18</option>
+                    <option value="20px">20</option>
+                    <option value="24px">24</option>
+                    <option value="28px">28</option>
+                    <option value="32px">32</option>
+                  </select>
+                  <span class="rte-sep"></span>
                   <button type="button" data-cmd="insertUnorderedList">• List</button>
+                  <button type="button" data-cmd="insertOrderedList">1. List</button>
                   <span class="rte-sep"></span>
                   <button type="button" id="linkBtn">🔗 Link</button>
                   <button type="button" id="imageBtn">🖼️ Image URL</button>
@@ -164,6 +190,8 @@
                   <button type="button" data-insert="{{festival}}">{{festival}}</button>
                   <button type="button" data-insert="{{year}}">{{year}}</button>
                   <span class="rte-sep"></span>
+                  <button type="button" data-cmd="removeFormat">Clear Formatting</button>
+                  <button type="button" id="removeIndentsBtn" title="Remove indents from the whole message (lists keep their bullets)">⇤ Remove Indents</button>
                   <button type="button" id="sourceBtn" title="Edit the raw HTML">&lt;/&gt; HTML</button>
                 </div>
                 <div id="bodyEditor" class="rte-body" contenteditable="true" data-placeholder="Write your festival greeting here..."></div>
@@ -178,6 +206,31 @@
               </div>
               <p id="tplStatus" class="muted status-line"></p>
             </div>
+
+            <!-- ═══════════ SEND NOW TO SELECTED ═══════════ -->
+            <div class="card">
+              <div class="card-title">Send This Template Now</div>
+              <p class="muted" style="margin-bottom: 10px;">Sends the template above right now to the people you tick
+                below — no festival date needed. Everyone on the recipient list is ticked to start with.</p>
+              <div class="form-row">
+                <label for="sendFestivalName">Festival name for {{festival}}</label>
+                <input id="sendFestivalName" type="text" placeholder="e.g. Diwali (defaults to the template name)">
+              </div>
+              <div class="send-panel" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+                <div class="send-count"><span id="selectedCount">0</span> / <span id="selectableCount">0</span></div>
+                <div class="muted">selected</div>
+                <input type="text" id="sendFilter" placeholder="Filter by name or email..." style="flex: 1; min-width: 160px;">
+                <button type="button" class="btn-control" id="selectAllBtn">Select All</button>
+                <button type="button" class="btn-control" id="selectNoneBtn">Deselect All</button>
+              </div>
+              <div class="table-container" style="margin-bottom: 10px;">
+                <div id="sendRecipientList" style="max-height: 300px; overflow-y: auto;">
+                  <div class="loading-text">Loading recipients...</div>
+                </div>
+              </div>
+              <button type="button" class="btn-action btn-danger" style="width: auto;" id="sendSelectedBtn">Send to Selected</button>
+              <p id="sendSelectedStatus" class="muted status-line"></p>
+            </div>
           </div>
         </div>
       </section>
@@ -185,22 +238,29 @@
       <!-- ═══════════ RECIPIENTS ═══════════ -->
       <section data-panel="recipients" hidden>
         <h2>Recipients</h2>
-        <p class="muted" style="margin-bottom: 10px;">Read from the <code>Event</code> table (<code>To_Email</code>,
-          <code>To_Gname</code>). Each email address gets one greeting even if it appears on several events.
-          <span id="occasionNote"></span></p>
+        <div class="card">
+          <div class="card-title">Upload Recipient List (Excel)</div>
+          <p class="muted" style="margin-bottom: 10px;">Choose an Excel (<code>.xlsx</code>, <code>.xls</code>) or
+            <code>.csv</code> file. The first sheet is read: the row with headings must have a <b>Name</b> column
+            (or GName / Greet Name) and an <b>Email</b> column. Saving <b>replaces</b> the whole recipient list —
+            festivals and manual sends go only to the people in the latest sheet. Each email gets one greeting even if
+            it's listed twice.</p>
+          <input type="file" id="excelInput" accept=".xlsx,.xls,.csv">
+          <div id="excelPreview" class="muted status-line"></div>
+          <button type="button" class="btn-action" style="width: auto;" id="saveExcelBtn" hidden>Save as Recipient List</button>
+        </div>
         <div class="card">
           <div class="send-panel" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
             <div>
               <div class="send-count" id="recipientCount">—</div>
               <div class="muted">will receive festival greetings</div>
             </div>
-            <button type="button" class="btn-control" id="refreshRecipientsBtn">Refresh</button>
             <input type="text" id="recipientFilter" placeholder="Filter by name or email..." style="flex: 1; min-width: 180px;">
           </div>
         </div>
         <div class="table-container">
           <table>
-            <thead><tr><th>Greet Name</th><th>Email</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th></th></tr></thead>
             <tbody id="recipientRows"><tr><td colspan="3" class="loading-text">Loading...</td></tr></tbody>
           </table>
         </div>
@@ -252,7 +312,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
     import {
-      getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc,
+      getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs,
       onSnapshot, query, orderBy, limit, serverTimestamp, writeBatch
     } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
 
@@ -298,9 +358,7 @@
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-        document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== tab.dataset.tab; });
-        if (tab.dataset.tab === "recipients" && !recipientsLoaded) loadRecipients();
-      });
+        document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== tab.dataset.tab; });      });
     });
 
     /* ---------------- CONFIRM MODAL ---------------- */
@@ -345,6 +403,82 @@
       b.addEventListener("click", () => { bodyEditor.focus(); document.execCommand(b.dataset.cmd, false, null); }));
     document.querySelectorAll(".rte-toolbar [data-insert]").forEach((b) =>
       b.addEventListener("click", () => { bodyEditor.focus(); document.execCommand("insertText", false, b.dataset.insert); }));
+    // Picking from a dropdown moves focus out of the editor, so remember the
+    // editor's last selection and restore it before applying a font or size.
+    let savedRange = null;
+    const saveSelection = () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && bodyEditor.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0);
+    };
+    ["mouseup", "keyup", "focus"].forEach((ev) => bodyEditor.addEventListener(ev, saveSelection));
+    function restoreSelection() {
+      bodyEditor.focus();
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      if (savedRange) { sel.addRange(savedRange); return; }
+      const range = document.createRange();
+      range.selectNodeContents(bodyEditor);
+      range.collapse(false);
+      sel.addRange(range);
+    }
+
+    $("fontSelect").addEventListener("change", (e) => {
+      if (!e.target.value) return;
+      restoreSelection();
+      document.execCommand("styleWithCSS", false, true); // span style="font-family" rather than <font face>
+      document.execCommand("fontName", false, e.target.value);
+      document.execCommand("styleWithCSS", false, false);
+      saveSelection();
+      e.target.value = "";
+    });
+
+    // execCommand("fontSize") only knows sizes 1-7, so mark the selection
+    // with size 7 and swap those <font> tags for exact pixel-size spans.
+    $("sizeSelect").addEventListener("change", (e) => {
+      const px = e.target.value;
+      if (!px) return;
+      restoreSelection();
+      document.execCommand("styleWithCSS", false, false);
+      document.execCommand("fontSize", false, "7");
+      bodyEditor.querySelectorAll('font[size="7"]').forEach((font) => {
+        const span = document.createElement("span");
+        span.style.fontSize = px;
+        span.innerHTML = font.innerHTML;
+        span.querySelectorAll("[style]").forEach((el) => { el.style.fontSize = ""; });
+        font.replaceWith(span);
+      });
+      savedRange = null;
+      e.target.value = "";
+    });
+
+    // Strips indents left by pasting from Word/Gmail: margin/padding-left and
+    // text-indent styles, <blockquote> wrappers, and leading spaces on each
+    // line. Lists keep their indent so bullets/numbers still line up.
+    $("removeIndentsBtn").addEventListener("click", () => {
+      bodyEditor.querySelectorAll("blockquote").forEach((bq) => {
+        const div = document.createElement("div");
+        div.innerHTML = bq.innerHTML;
+        bq.replaceWith(div);
+      });
+      bodyEditor.querySelectorAll("[style]").forEach((el) => {
+        if (el.tagName === "UL" || el.tagName === "OL") return;
+        ["margin-left", "padding-left", "text-indent", "margin-inline-start", "padding-inline-start"].forEach((p) => el.style.removeProperty(p));
+        if (!el.getAttribute("style").trim()) el.removeAttribute("style");
+      });
+      const walker = document.createTreeWalker(bodyEditor, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const block = node.parentElement.closest("P,DIV,LI,H1,H2,H3,H4,TD") || bodyEditor;
+        const range = document.createRange();
+        range.setStart(block, 0);
+        const brs = [...block.querySelectorAll("br")].filter((br) => br.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (brs.length) range.setStartAfter(brs[brs.length - 1]);
+        range.setEnd(node, 0);
+        if (range.toString().replace(/[\s ]/g, "") !== "") continue;
+        node.textContent = node.textContent.replace(/^[\s ]+/, "");
+      }
+      savedRange = null;
+    });
+
     $("linkBtn").addEventListener("click", () => {
       const url = prompt("Link URL (https://...):");
       if (url) { bodyEditor.focus(); document.execCommand("createLink", false, url); }
@@ -517,7 +651,6 @@
 
     function renderFestivals() {
       const tbody = $("festivalRows");
-      $("starterCard").hidden = !(festivalsLoaded && !festivals.length && !templates.length);
       if (!festivalsLoaded) return;
       if (!festivals.length) {
         tbody.innerHTML = `<tr><td colspan="6" class="no-data">No festivals yet — add one below.</td></tr>`;
@@ -623,8 +756,8 @@
       // A send that started today but never finished (e.g. the Worker was
       // interrupted) also needs force, or the Worker refuses to start again.
       const interrupted = !alreadyToday && f.sending_on === todayIndia();
-      let count = "every";
-      try { count = (await worker({ action: "recipients" })).recipients.length; } catch { /* show generic text */ }
+      const count = recipients.length;
+      if (!count) return alert("The recipient list is empty — upload your Excel sheet on the Recipients tab first.");
       const ok = await confirmAction(
         alreadyToday ? `Send "${f.name}" AGAIN?` : `Send "${f.name}" now?`,
         `This emails <b>${count}</b> recipients the template <b>${escapeHtml(tpl.name)}</b> right now. ` +
@@ -669,38 +802,68 @@
     /* ---------------- STARTER CONTENT ---------------- */
     $("starterBtn").addEventListener("click", async () => {
       const status = $("starterStatus");
+      if (!festivalsLoaded) return setStatus(status, "Still loading — try again in a moment.", "err");
       setStatus(status, "Adding...");
       try {
+        // Match by name (case-insensitive) so nothing already saved — even if
+        // edited since — is duplicated or overwritten.
+        const norm = (s) => String(s || "").trim().toLowerCase();
+        const templateByName = new Map(templates.map((t) => [norm(t.name), t.id]));
+        const festivalNames = new Set(festivals.map((f) => norm(f.name)));
         const batch = writeBatch(db);
         const idByKey = {};
+        const added = [];
         window.STARTER_TEMPLATES.forEach((t) => {
+          const existingId = templateByName.get(norm(t.name));
+          if (existingId) { idByKey[t.key] = existingId; return; }
           const ref = doc(collection(db, COLLECTIONS.templates));
           idByKey[t.key] = ref.id;
+          added.push(t.name);
           batch.set(ref, { name: t.name, subject: t.subject, bodyHtml: t.bodyHtml, created_at: serverTimestamp(), updated_at: serverTimestamp() });
         });
         window.STARTER_FESTIVALS.forEach((f) => {
+          if (festivalNames.has(norm(f.name))) return;
+          added.push(f.name + " (festival)");
           batch.set(doc(collection(db, COLLECTIONS.festivals)), {
             name: f.name, date: f.date, recurring_yearly: f.recurring_yearly, template_id: idByKey[f.templateKey],
             notes: f.notes, active: false, created_at: serverTimestamp(), updated_at: serverTimestamp()
           });
         });
+        if (!added.length) return setStatus(status, "Nothing to add — you already have every starter template and festival.", "ok");
         await batch.commit();
-        setStatus(status, "Added. Review each festival's date, then click Switch On.", "ok");
+        setStatus(status, `Added: ${added.join(", ")}. Review each festival's date, then click Switch On.`, "ok");
       } catch (err) {
         setStatus(status, "Could not add: " + (err.message || err), "err");
       }
     });
 
     /* ═══════════════ RECIPIENTS ═══════════════ */
-    let recipients = [];
-    let recipientsLoaded = false;
+    // The list uploaded from Excel lives in festival_recipients (doc id =
+    // lowercased email). It is read straight from Firestore here, so this tab
+    // works even before the Worker is deployed. The Worker applies the same
+    // rule when sending: everyone on the list minus festival_unsubscribes.
+    const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    let listDocs = [];          // [{ email, name }] as uploaded
+    let unsubscribed = new Set(); // lowercased emails
+    let recipients = [];        // listDocs minus unsubscribed, sorted
+    const deselected = new Set(); // lowercased emails unticked for "Send to Selected"
+
+    function rebuildRecipients() {
+      recipients = listDocs
+        .filter((r) => EMAIL_RE.test(r.email) && !unsubscribed.has(r.email.toLowerCase()))
+        .map((r) => ({ email: r.email, name: r.name || "" }))
+        .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+      $("recipientCount").textContent = recipients.length;
+      renderRecipients();
+      renderSendList();
+    }
 
     function renderRecipients() {
       const filter = $("recipientFilter").value.trim().toLowerCase();
       const shown = filter ? recipients.filter((r) => r.email.toLowerCase().includes(filter) || r.name.toLowerCase().includes(filter)) : recipients;
       const tbody = $("recipientRows");
       if (!shown.length) {
-        tbody.innerHTML = `<tr><td colspan="3" class="no-data">${recipients.length ? "No one matches that filter." : "No recipients found."}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="3" class="no-data">${recipients.length ? "No one matches that filter." : "No recipients yet — upload your Excel sheet above."}</td></tr>`;
         return;
       }
       tbody.innerHTML = "";
@@ -711,33 +874,23 @@
         tr.querySelector("button").addEventListener("click", async () => {
           if (!confirm(`Stop sending festival greetings to ${r.email}?`)) return;
           await setDoc(doc(db, COLLECTIONS.unsubscribes, r.email.toLowerCase()), { email: r.email, source: "admin", created_at: serverTimestamp() });
-          recipients = recipients.filter((x) => x !== r);
-          $("recipientCount").textContent = recipients.length;
-          renderRecipients();
         });
         tbody.appendChild(tr);
       });
     }
     $("recipientFilter").addEventListener("input", renderRecipients);
 
-    async function loadRecipients() {
-      recipientsLoaded = true;
-      $("recipientCount").textContent = "…";
-      $("recipientRows").innerHTML = `<tr><td colspan="3" class="loading-text">Loading...</td></tr>`;
-      try {
-        const r = await worker({ action: "recipients" });
-        recipients = r.recipients;
-        $("recipientCount").textContent = recipients.length;
-        $("occasionNote").textContent = `Occasions included: ${r.occasions} (RECIPIENT_OCCASIONS in the Worker's wrangler.toml).`;
-        renderRecipients();
-      } catch (err) {
-        $("recipientCount").textContent = "?";
-        $("recipientRows").innerHTML = `<tr><td colspan="3" class="no-data">Could not load recipients: ${escapeHtml(err.message || err)}</td></tr>`;
-      }
-    }
-    $("refreshRecipientsBtn").addEventListener("click", loadRecipients);
+    onSnapshot(collection(db, COLLECTIONS.recipients), (snap) => {
+      listDocs = snap.docs.map((d) => ({ email: String(d.data().email || d.id).trim(), name: String(d.data().name || "").trim() }));
+      rebuildRecipients();
+    }, (err) => {
+      $("recipientCount").textContent = "?";
+      $("recipientRows").innerHTML = `<tr><td colspan="3" class="no-data">Could not load recipients: ${escapeHtml(err.message)}</td></tr>`;
+    });
 
     onSnapshot(collection(db, COLLECTIONS.unsubscribes), (snap) => {
+      unsubscribed = new Set(snap.docs.map((d) => d.id.toLowerCase()));
+      rebuildRecipients();
       const tbody = $("unsubRows");
       if (snap.empty) { tbody.innerHTML = `<tr><td colspan="4" class="no-data">Nobody has unsubscribed.</td></tr>`; return; }
       tbody.innerHTML = "";
@@ -750,10 +903,157 @@
         tr.querySelector("button").addEventListener("click", async () => {
           if (u.source !== "admin" && !confirm(`${u.email || d.id} unsubscribed themselves. Only re-include them if they asked you to. Continue?`)) return;
           await deleteDoc(doc(db, COLLECTIONS.unsubscribes, d.id));
-          if (recipientsLoaded) loadRecipients();
         });
         tbody.appendChild(tr);
       });
+    });
+
+    /* ---------------- EXCEL UPLOAD ---------------- */
+    let parsedRows = null; // [{ email, name }] from the chosen file, not yet saved
+
+    // Finds the heading row (within the first 10 rows) that has an email
+    // column, and picks the name column — a greeting-name column wins over a
+    // plain "Name" column.
+    function parseSheet(rows) {
+      const norm = (v) => String(v ?? "").trim().toLowerCase().replace(/[\s_.-]+/g, "");
+      for (let h = 0; h < Math.min(rows.length, 10); h++) {
+        const heads = (rows[h] || []).map(norm);
+        const emailCol = heads.findIndex((x) => ["email", "emailid", "emailaddress", "mail"].includes(x));
+        if (emailCol === -1) continue;
+        const nameCol = [["gname", "greetname", "greetingname"], ["name", "fullname", "toname"]]
+          .map((names) => heads.findIndex((x) => names.includes(x))).find((i) => i !== -1) ?? -1;
+        const byEmail = new Map();
+        let skipped = 0;
+        rows.slice(h + 1).forEach((row) => {
+          const email = String(row[emailCol] ?? "").trim();
+          const name = nameCol === -1 ? "" : String(row[nameCol] ?? "").trim();
+          if (!email && !name) return; // blank line
+          if (!EMAIL_RE.test(email)) { skipped++; return; }
+          const key = email.toLowerCase();
+          const existing = byEmail.get(key);
+          if (!existing) byEmail.set(key, { email, name });
+          else if (!existing.name && name) existing.name = name;
+        });
+        return { rows: [...byEmail.values()], skipped, nameHeading: nameCol === -1 ? null : rows[h][nameCol], emailHeading: rows[h][emailCol] };
+      }
+      return null;
+    }
+
+    $("excelInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      parsedRows = null;
+      $("saveExcelBtn").hidden = true;
+      if (!file) return setStatus($("excelPreview"), "");
+      if (!window.XLSX) return setStatus($("excelPreview"), "The Excel reader didn't load — check your internet connection and reload the page.", "err");
+      try {
+        const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+        const sheet = book.Sheets[book.SheetNames[0]];
+        const result = parseSheet(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }));
+        if (!result) return setStatus($("excelPreview"), `No "Email" column found in the first sheet ("${book.SheetNames[0]}"). Add a heading row with Name and Email.`, "err");
+        if (!result.rows.length) return setStatus($("excelPreview"), "No valid email addresses found in the sheet.", "err");
+        parsedRows = result.rows;
+        const noName = parsedRows.filter((r) => !r.name).length;
+        setStatus($("excelPreview"),
+          `Found ${parsedRows.length} recipients in "${book.SheetNames[0]}" (name column: ${result.nameHeading ? `"${result.nameHeading}"` : "none"}, email column: "${result.emailHeading}").` +
+          (result.skipped ? ` ${result.skipped} row(s) skipped for a missing or invalid email.` : "") +
+          (noName ? ` ${noName} have no name and will be greeted as "Friend".` : "") +
+          ` Saving replaces the current list of ${listDocs.length}.`, "ok");
+        $("saveExcelBtn").hidden = false;
+      } catch (err) {
+        setStatus($("excelPreview"), "Could not read that file: " + (err.message || err), "err");
+      }
+    });
+
+    $("saveExcelBtn").addEventListener("click", async () => {
+      if (!parsedRows) return;
+      const btn = $("saveExcelBtn");
+      btn.disabled = true;
+      setStatus($("excelPreview"), "Saving recipient list...");
+      try {
+        // Firestore allows 500 writes per batch.
+        const keep = new Set(parsedRows.map((r) => r.email.toLowerCase()));
+        const existing = await getDocs(collection(db, COLLECTIONS.recipients));
+        const writes = [
+          ...existing.docs.filter((d) => !keep.has(d.id)).map((d) => (b) => b.delete(d.ref)),
+          ...parsedRows.map((r) => (b) => b.set(doc(db, COLLECTIONS.recipients, r.email.toLowerCase()),
+            { email: r.email, name: r.name, updated_at: serverTimestamp() }))
+        ];
+        for (let i = 0; i < writes.length; i += 450) {
+          const batch = writeBatch(db);
+          writes.slice(i, i + 450).forEach((w) => w(batch));
+          await batch.commit();
+        }
+        setStatus($("excelPreview"), `Saved — the recipient list now has ${parsedRows.length} people.`, "ok");
+        parsedRows = null;
+        btn.hidden = true;
+        $("excelInput").value = "";
+      } catch (err) {
+        setStatus($("excelPreview"), "Could not save the list: " + (err.message || err), "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    /* ---------------- SEND TEMPLATE TO SELECTED ---------------- */
+    const selectedRecipients = () => recipients.filter((r) => !deselected.has(r.email.toLowerCase()));
+
+    function renderSendList() {
+      const wrap = $("sendRecipientList");
+      const filter = $("sendFilter").value.trim().toLowerCase();
+      $("selectableCount").textContent = recipients.length;
+      $("selectedCount").textContent = selectedRecipients().length;
+      const shown = filter ? recipients.filter((r) => r.email.toLowerCase().includes(filter) || r.name.toLowerCase().includes(filter)) : recipients;
+      if (!shown.length) {
+        wrap.innerHTML = `<div class="no-data">${recipients.length ? "No one matches that filter." : "No recipients yet — upload your Excel sheet on the Recipients tab."}</div>`;
+        return;
+      }
+      wrap.innerHTML = "";
+      shown.forEach((r) => {
+        const key = r.email.toLowerCase();
+        const row = document.createElement("label");
+        row.className = "recipient-row" + (deselected.has(key) ? " r-unchecked" : "");
+        row.innerHTML = `<input type="checkbox" ${deselected.has(key) ? "" : "checked"}>
+          <span><div class="r-name">${escapeHtml(r.name || r.email)}</div>${r.name ? `<div class="r-email">${escapeHtml(r.email)}</div>` : ""}</span>`;
+        const box = row.querySelector("input");
+        box.addEventListener("change", () => {
+          if (box.checked) deselected.delete(key); else deselected.add(key);
+          row.classList.toggle("r-unchecked", !box.checked);
+          $("selectedCount").textContent = selectedRecipients().length;
+        });
+        wrap.appendChild(row);
+      });
+    }
+    $("sendFilter").addEventListener("input", renderSendList);
+    $("selectAllBtn").addEventListener("click", () => { deselected.clear(); renderSendList(); });
+    $("selectNoneBtn").addEventListener("click", () => { recipients.forEach((r) => deselected.add(r.email.toLowerCase())); renderSendList(); });
+
+    $("sendSelectedBtn").addEventListener("click", async () => {
+      const status = $("sendSelectedStatus");
+      const chosen = selectedRecipients();
+      if (!$("tplSubject").value.trim() || !getBodyHtml()) return setStatus(status, "Write a subject and message first.", "err");
+      if (!chosen.length) return setStatus(status, "Tick at least one person.", "err");
+      const name = $("tplName").value.trim() || "this template";
+      const ok = await confirmAction(`Send "${name}" now?`,
+        `This emails <b>${chosen.length}</b> selected ${chosen.length === 1 ? "person" : "people"} right now. ` +
+        `The template is saved first, so they get exactly what you see.<br><br>This cannot be undone — send yourself a test first.`);
+      if (!ok) return;
+      const btn = $("sendSelectedBtn");
+      btn.disabled = true;
+      setStatus(status, `Saving and sending to ${chosen.length}...`);
+      try {
+        await saveTemplate(false);
+        if (!currentTemplateId) throw new Error("the template could not be saved");
+        const r = await worker({
+          action: "send_template", templateId: currentTemplateId,
+          festivalName: $("sendFestivalName").value.trim(), emails: chosen.map((x) => x.email)
+        });
+        setStatus(status, `Sent ${r.sent} of ${r.recipients}` + (r.failed ? `, ${r.failed} failed — ${r.errors.join("; ")}` : "") +
+          (r.skipped_not_on_list ? ` (${r.skipped_not_on_list} skipped: not on the list or unsubscribed)` : "") + ".", r.failed ? "err" : "ok");
+      } catch (err) {
+        setStatus(status, "Send failed: " + (err.message || err), "err");
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     /* ═══════════════ HISTORY ═══════════════ */

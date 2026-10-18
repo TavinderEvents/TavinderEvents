@@ -3,9 +3,12 @@
  *
  * Independent of the existing TavinderEvents daily birthday/anniversary
  * mailer (sendEmails.js + GitHub Actions + EmailJS). Shares only the
- * Firestore project, and only READS the existing "Event" collection.
+ * Firestore project; it never touches the existing "Event" collection.
  *
  * Firestore collections this program owns:
+ *   festival_recipients    doc id = lowercased email, { email, name } — the
+ *                          recipient list uploaded from an Excel sheet on the
+ *                          admin page (replaced as a whole on each upload)
  *   festivals              one doc per festival occasion (see FESTIVAL FIELDS)
  *   festival_templates     saved email templates { name, subject, bodyHtml }
  *   festival_unsubscribes  doc id = lowercased email; those addresses are skipped
@@ -29,6 +32,9 @@
  *                  { action: "recipients" }
  *                  { action: "send_test", to, templateId, festivalName? }
  *                  { action: "send_festival", festivalId, force? }
+ *                  { action: "send_template", templateId, festivalName?, emails }
+ *                                 send a template now to the chosen people
+ *                                 (only addresses on the recipient list)
  *                  { action: "run_due" }   same as the daily cron, right now
  *   /unsubscribe GET shows a confirm button; POST records the unsubscribe
  *                (also handles mail clients' one-click List-Unsubscribe-Post)
@@ -39,7 +45,7 @@
  */
 
 const COLLECTIONS = {
-  events: "Event",
+  recipients: "festival_recipients",
   festivals: "festivals",
   templates: "festival_templates",
   unsubscribes: "festival_unsubscribes",
@@ -296,23 +302,20 @@ export async function openFirestore(env) {
 
 /* ───────────────────────── RECIPIENTS ───────────────────────── */
 
-// One entry per unique email across the Event collection (a person with a
-// birthday AND an anniversary record gets one festival email, not two),
-// minus anyone in festival_unsubscribes.
-export function buildRecipients(eventDocs, unsubscribedIds, env) {
-  const occasions = String(env.RECIPIENT_OCCASIONS || "")
-    .split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+// One entry per unique email on the uploaded recipient list (an address
+// listed twice gets one festival email, not two), minus anyone in
+// festival_unsubscribes.
+export function buildRecipients(recipientDocs, unsubscribedIds, env) {
   const unsubscribed = new Set(unsubscribedIds.map((id) => id.toLowerCase()));
   const byEmail = new Map();
   let excluded = 0;
 
-  for (const doc of eventDocs) {
+  for (const doc of recipientDocs) {
     const d = doc.data;
-    const email = String(d.To_Email || "").trim();
+    const email = String(d.email || "").trim();
     if (!EMAIL_RE.test(email)) continue;
-    if (occasions.length && !occasions.includes(String(d.Occasion || "").trim().toLowerCase())) continue;
     const key = email.toLowerCase();
-    const name = String(d.To_Gname || "").trim();
+    const name = String(d.name || "").trim();
     const existing = byEmail.get(key);
     if (!existing) byEmail.set(key, { email, name });
     else if (!existing.name && name) existing.name = name;
@@ -328,11 +331,11 @@ export function buildRecipients(eventDocs, unsubscribedIds, env) {
 }
 
 async function loadRecipients(db, env) {
-  const [events, unsubs] = await Promise.all([
-    db.list(COLLECTIONS.events, ["To_Email", "To_Gname", "Occasion"]),
+  const [list, unsubs] = await Promise.all([
+    db.list(COLLECTIONS.recipients, ["email", "name"]),
     db.list(COLLECTIONS.unsubscribes, ["email"])
   ]);
-  return buildRecipients(events, unsubs.map((d) => d.id), env);
+  return buildRecipients(list, unsubs.map((d) => d.id), env);
 }
 
 /* ───────────────────────── RESEND ───────────────────────── */
@@ -364,6 +367,29 @@ async function resendSend(env, path, body, idempotencyKey) {
 
 /* ───────────────────────── SENDING ───────────────────────── */
 
+// Sends one template to each recipient (their own email each), in Resend
+// batches. keyPrefix + batch number is the Resend idempotency key, so a
+// retry with the same prefix never sends the same batch twice.
+async function sendToRecipients(env, template, recipients, festivalName, year, keyPrefix) {
+  let sent = 0;
+  const errors = [];
+  for (let i = 0; i < recipients.length; i += RESEND_BATCH_SIZE) {
+    const chunk = recipients.slice(i, i + RESEND_BATCH_SIZE);
+    const messages = await Promise.all(chunk.map(async (r) => {
+      const unsubUrl = await unsubscribeUrl(env, r.email);
+      return resendMessage(env, r, buildEmail(template, r, festivalName, year, unsubUrl), unsubUrl);
+    }));
+    try {
+      await resendSend(env, "/emails/batch", messages, `${keyPrefix}-${i / RESEND_BATCH_SIZE}`);
+      sent += chunk.length;
+    } catch (err) {
+      errors.push(`Recipients ${i + 1}-${i + chunk.length}: ${err.message || err}`);
+    }
+    if (i + RESEND_BATCH_SIZE < recipients.length) await sleep(BATCH_DELAY_MS);
+  }
+  return { sent, errors };
+}
+
 async function sendFestival(env, db, festivalDoc, { today, trigger, force }) {
   const festival = festivalDoc.data;
   const label = `"${festival.name}" (${festivalDoc.id})`;
@@ -391,24 +417,11 @@ async function sendFestival(env, db, festivalDoc, { today, trigger, force }) {
 
   const { recipients, excluded } = await loadRecipients(db, env);
   const year = Number(today.slice(0, 4));
-  let sent = 0;
-  const errors = [];
-
-  for (let i = 0; i < recipients.length; i += RESEND_BATCH_SIZE) {
-    const chunk = recipients.slice(i, i + RESEND_BATCH_SIZE);
-    const messages = await Promise.all(chunk.map(async (r) => {
-      const unsubUrl = await unsubscribeUrl(env, r.email);
-      return resendMessage(env, r, buildEmail(templateDoc.data, r, festival.name, year, unsubUrl), unsubUrl);
-    }));
-    try {
-      // Same key on a retry of the same festival/day/chunk = Resend won't resend it.
-      await resendSend(env, "/emails/batch", messages, `${festivalDoc.id}-${today}-${i / RESEND_BATCH_SIZE}${force ? "-f" + Date.now() : ""}`);
-      sent += chunk.length;
-    } catch (err) {
-      errors.push(`Recipients ${i + 1}-${i + chunk.length}: ${err.message || err}`);
-    }
-    if (i + RESEND_BATCH_SIZE < recipients.length) await sleep(BATCH_DELAY_MS);
-  }
+  // Same key on a retry of the same festival/day = Resend won't resend it.
+  const { sent, errors } = await sendToRecipients(
+    env, templateDoc.data, recipients, festival.name, year,
+    `${festivalDoc.id}-${today}${force ? "-f" + Date.now() : ""}`
+  );
 
   const failed = recipients.length - sent;
   const status = recipients.length === 0
@@ -441,6 +454,44 @@ async function sendFestival(env, db, festivalDoc, { today, trigger, force }) {
   console.log(`${label}: ${status}`);
   errors.forEach((e) => console.warn(`  ${e}`));
   return { festival: festival.name, sent, failed, recipients: recipients.length, errors };
+}
+
+// Manual send of a template to people picked on the admin page. Only
+// addresses that are on the recipient list (and not unsubscribed) are sent,
+// so this can't be used to mail arbitrary addresses.
+async function sendTemplateToSelected(env, db, payload, today) {
+  const templateDoc = await db.get(COLLECTIONS.templates, String(payload.templateId || ""));
+  if (!templateDoc) return { error: "Template not found — save it first", status: 404 };
+
+  const wanted = new Set((Array.isArray(payload.emails) ? payload.emails : []).map((e) => String(e).trim().toLowerCase()));
+  if (!wanted.size) return { error: "No recipients selected", status: 400 };
+
+  const { recipients } = await loadRecipients(db, env);
+  const chosen = recipients.filter((r) => wanted.has(r.email.toLowerCase()));
+  if (!chosen.length) return { error: "None of the selected people are on the recipient list", status: 400 };
+
+  const festivalName = String(payload.festivalName || "").trim() || templateDoc.data.name || "";
+  const { sent, errors } = await sendToRecipients(
+    env, templateDoc.data, chosen, festivalName, Number(today.slice(0, 4)), `sel-${templateDoc.id}-${Date.now()}`
+  );
+  const failed = chosen.length - sent;
+
+  await db.add(COLLECTIONS.log, {
+    festival_id: null,
+    festival_name: festivalName,
+    template_id: templateDoc.id,
+    template_name: templateDoc.data.name || "",
+    date: today,
+    trigger: "manual (selected)",
+    recipients: chosen.length,
+    unsubscribed_skipped: wanted.size - chosen.length,
+    sent,
+    failed,
+    errors: errors.slice(0, 5),
+    created_at: new Date()
+  });
+  console.log(`Template "${templateDoc.data.name}" to ${chosen.length} selected: sent ${sent}, failed ${failed}`);
+  return { sent, failed, recipients: chosen.length, skipped_not_on_list: wanted.size - chosen.length, errors };
 }
 
 export async function runDue(env, db, today = indiaDateString(), trigger = "schedule") {
@@ -516,7 +567,12 @@ async function handleAdmin(request, env) {
 
     case "recipients": {
       const { recipients, excluded } = await loadRecipients(db, env);
-      return json({ recipients, unsubscribed_skipped: excluded, occasions: env.RECIPIENT_OCCASIONS || "(all)" });
+      return json({ recipients, unsubscribed_skipped: excluded });
+    }
+
+    case "send_template": {
+      const result = await sendTemplateToSelected(env, db, payload, today);
+      return result.error ? json({ error: result.error }, result.status) : json(result);
     }
 
     case "send_test": {

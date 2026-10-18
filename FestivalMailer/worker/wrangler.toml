@@ -34,10 +34,8 @@ REPLY_TO = ""
 # Fill in after the first `npx wrangler deploy` prints it, then deploy again.
 WORKER_URL = "https://tavinderevents-festival-mailer.YOUR-SUBDOMAIN.workers.dev"
 
-# Which Event records count as recipients, by their Occasion field.
-# Comma-separated, e.g. "Birthday,Anniversary". Leave "" to include every
-# Event record that has a valid To_Email (duplicates are always merged).
-RECIPIENT_OCCASIONS = "Birthday,Anniversary"
+# Recipients come from the Excel sheet uploaded on the admin page's
+# Recipients tab (Firestore collection "festival_recipients").
 
-# Name used for {{name}} when an Event record has no To_Gname.
+# Name used for {{name}} when a recipient has no name in the sheet.
 DEFAULT_GREETING_NAME = "Friend"
