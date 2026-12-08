@@ -502,18 +502,13 @@ padding: 6px 6px 6px 38%;
 
         let currentDocId = null; // Track the current document ID for editing
 
+        // Reads only the one event with the highest serial number (not the whole
+        // collection), so it takes a fraction of a second.
         async function getNextSNo() {
-            const eventCollection = collection(db, "Event");
- const q = query(eventCollection, orderBy("SNo"));
-const snapshot = await getDocs(q);
-
-if (snapshot.empty) return 1;
-
-const last = snapshot.docs[snapshot.docs.length - 1].data().SNo || 0;
-return Number(last) + 1;
-
-            const lastSNo = snapshot.docs[0].data().SNo || 0;
-            return Number(lastSNo) + 1;
+            const q = query(collection(db, "Event"), orderBy("SNo", "desc"), limit(1));
+            const snapshot = await getDocs(q);
+            if (snapshot.empty) return 1;
+            return (Number(snapshot.docs[0].data().SNo) || 0) + 1;
         }
 
         async function setNextSNo() {
@@ -786,8 +781,8 @@ return Number(last) + 1;
                     });
 
                     showMessage("Event updated successfully!");
-                    await getEvent();
-                    await resetForm();
+                    resetForm();
+                    getEvent();
                 } catch (error) {
                     console.error("Error updating event:", error);
                     showMessage("Error updating Event.", "red");
@@ -812,8 +807,9 @@ return Number(last) + 1;
                     });
 
                     showMessage("Event added successfully with Serial Number " + savedSNo + "!");
-                    await getEvent();
-                    await resetForm();
+                    // The form is ready again at once; the table refreshes in the background.
+                    resetForm(savedSNo + 1);
+                    getEvent();
                 } catch (error) {
                     console.error("Error adding event:", error);
                     showMessage("Error saving Event.", "red");
@@ -835,7 +831,7 @@ return Number(last) + 1;
     return `${year}-${month}-${day}`;
 }
         // Reset the form and change button text back to 'Save Event'
-       async function resetForm() {
+       async function resetForm(nextSNo) {
     currentDocId = null;
 
     document.getElementById("editForm").reset();
@@ -848,9 +844,12 @@ return Number(last) + 1;
 
     document.getElementById("Date").value = getTodayLocalDate();
 
-    await setNextSNo();
-
     document.getElementById("Occasion").focus();
+
+    // A known next number (just after a save) is used straight away; otherwise
+    // it is looked up.
+    if (nextSNo) document.getElementById("SNo").value = nextSNo;
+    else await setNextSNo();
 }
         // Edit Event
         window.editEvent = async function (docId, eventData) {
